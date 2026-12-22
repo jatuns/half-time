@@ -1,0 +1,6 @@
+{
+ "threshold": 0.67,
+ "cap": 0.9,
+ "target": 0.8,
+ "tuned_on": "2022/23 season, at half-time"
+}

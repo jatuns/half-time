@@ -23,6 +23,7 @@ def test_pipeline():
         assert [r["match_id"] for r in rows] == [1, 2]      # 3: no odds, 4: penalty shoot-out
         assert abs(rows[0]["prediction"]["1"] - .231) < .002  # same as predict.py
         assert rows[1]["red_cards"] == 1 and len(rows[1]["events"]) == 3
+        assert all("decision" in r for r in rows)
         assert a.calls.count("odds") == 3
         live.tick(a, M); assert a.calls.count("odds") == 3  # odds were cached
         live.settle(a); live.settle(a)

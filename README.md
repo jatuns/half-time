@@ -37,6 +37,31 @@ Accuracy at half-time on the test matches:
 
 ![Calibration](reports/calibration.png)
 
+## Decision rule
+
+At any point in a match, the rule either makes one call or passes. It takes the most likely outcome among match result, over/under 2.5 goals and both teams to score, and skips:
+
+- outcomes the score has already decided;
+- outcomes above 90%, which are as good as settled;
+- everything, if no remaining outcome reaches 67%.
+
+The 67% threshold is the lowest one that was right at least 80% of the time on the 2022/23 season. On the test matches at half-time:
+
+| Rule | Matches with a call | Calls that were right |
+|---|---|---|
+| **Goal model** | 80.2% | **78.9%** (expected 79.2%) |
+| Half-time score only, similar coverage | 76.0% | 78.6% |
+
+![Decision rule](reports/decision_rule.png)
+
+- Most of this accuracy comes from the score itself. For the same number of calls, the goal model is only about one percentage point better than a rule that knows nothing but the half-time score.
+- The most common call is "two or fewer goals" (35% of calls, 82.9% right). The rule never called a draw at half-time.
+- The first target tried was 75%. It was dropped because the rule then almost never passed; the 80% target was chosen from the 2022/23 season, after the test result for 75% had been seen.
+- Being right often is not the same as beating the odds, which has not been measured.
+- The threshold was set at half-time. At other minutes it is untested, like the probabilities themselves.
+
+The full breakdown is in [`reports/decision_rule.csv`](reports/decision_rule.csv). `python tune_decision.py` reproduces it and needs `data/raw/Matches.csv`.
+
 ## Limitations
 
 - Most of the information comes from the pre-match odds. The half-time score has only a small effect on the scoring *rate*.
@@ -66,7 +91,7 @@ The included model was refitted on all the data after testing. The results above
 
 ## Live matches
 
-`live.py` fetches matches in play from [API-Football](https://www.api-football.com), predicts their outcome and logs each prediction before the match ends.
+`live.py` fetches matches in play from [API-Football](https://www.api-football.com), predicts their outcome, applies the decision rule and logs both before the match ends.
 
 1. Get a free API key, copy `.env.example` to `.env` and add it as `API_FOOTBALL_KEY`. Git ignores `.env`.
 2. Run the commands you need:
@@ -100,7 +125,7 @@ Champions League predictions rely on the same odds-based method but have not bee
 
 ### Dashboard
 
-`dashboard.py` shows the same predictions in the browser, with the win probability for every minute so far.
+`dashboard.py` shows the same predictions and the current call in the browser, with the win probability for every minute so far.
 
 ```
 python dashboard.py --demo    # replay an invented match, no key needed
@@ -119,9 +144,9 @@ The free plan only serves fixtures from yesterday to tomorrow, so run `--settle`
 
 The live pipeline has been checked against the real API on matches in play.
 
-## Jev as the decision step
+## Jev as an alternative decision step
 
-[Jev](https://docs.typesafe.ai) is a hosted model from TypeSafe AI that answers typed questions with probabilities. Here it picks the prediction most likely to be right, or passes. To measure whether it adds anything, it answers the same questions twice:
+[Jev](https://docs.typesafe.ai) is a hosted model from TypeSafe AI that answers typed questions with probabilities. Here it chooses from the same calls as the built-in rule, or passes. To measure whether it adds anything, it answers the same questions twice:
 
 - **Jev alone** sees the minute, score, pre-match odds and, in live matches, red cards.
 - **Jev + goal model** also sees the goal model's probabilities.
@@ -145,5 +170,6 @@ The comparison has not been run yet, so there are no Jev results to report.
 python test_model.py
 python test_live.py
 python test_jev.py
+python test_decision.py
 python test_dashboard.py
 ```

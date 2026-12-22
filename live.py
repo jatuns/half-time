@@ -10,7 +10,7 @@ python live.py --settle        fetch final scores and grade the predictions
 import argparse, json, math, sys, time, urllib.error, urllib.parse, urllib.request
 from datetime import datetime, timezone
 import numpy as np
-import jev
+import decision, jev
 from config import ROOT, read_key
 from model import GoalModel, markets, odds_to_lambdas
 
@@ -120,6 +120,7 @@ def tick(api, model, all_leagues=False, max_odds=8, save=True, decider=None):
     """One pass: live matches -> odds (fetched once, then cached) -> predictions."""
     now = datetime.now(timezone.utc).isoformat(timespec="seconds")
     cache, out, asked, waiting = load_odds() if save else {}, [], 0, 0
+    limit = decision.threshold()
     try:
         for m in api.get("fixtures", live="all"):
             fx, lg = m["fixture"], m["league"]
@@ -139,18 +140,18 @@ def tick(api, model, all_leagues=False, max_odds=8, save=True, decider=None):
                 continue
             ev = m.get("events") or []
             cards = [e for e in ev if (e.get("detail") or "").lower() in ("red card", "second yellow card")]
-            decision = None
+            jev_answer = None
             if decider:
                 home = m["teams"]["home"]["name"]
                 reds = (sum(e["team"]["name"] == home for e in cards), sum(e["team"]["name"] != home for e in cards))
                 try:
-                    decision = jev.decide(decider, cache[fid], minute, hh, ha, p, reds)
+                    jev_answer = jev.decide(decider, cache[fid], minute, hh, ha, p, reds)
                 except jev.JevError as e:  # keep the model's prediction even if Jev fails
                     print(f"Jev skipped: {e}")
             out.append({"time": now, "match_id": fx["id"], "date": fx["date"][:10], "league": lg["name"],
                         "home": m["teams"]["home"]["name"], "away": m["teams"]["away"]["name"], "status": fx["status"]["short"],
                         "minute": minute, "score": [hh, ha], "odds": cache[fid], "prediction": p,
-                        "jev": decision, "red_cards": len(cards),
+                        "decision": decision.decide(p, hh, ha, limit), "jev": jev_answer, "red_cards": len(cards),
                         "events": [{"minute": e["time"]["elapsed"], "extra": e["time"].get("extra"), "team": e["team"]["name"],
                                      "type": e["type"], "detail": e.get("detail")} for e in ev if e["type"] in ("Goal", "Card")]})
     finally:  # keep what was already fetched, even if interrupted
@@ -174,6 +175,8 @@ def show(rows, waiting, left):
         p = r["prediction"]
         print(f"\n{r['minute']:>2}'  {r['home']} {r['score'][0]}-{r['score'][1]} {r['away']}  ({r['league']})")
         print(f"     1 {100*p['1']:.0f}%  X {100*p['X']:.0f}%  2 {100*p['2']:.0f}%  |  over 2.5 {100*p['over_2.5']:.0f}%  |  both score {100*p['btts']:.0f}%  |  another goal {100*p['another_goal']:.0f}%")
+        d = r["decision"]
+        print(f"     Call: {decision.PICKS[d['pick']]} ({100*d['p']:.0f}%)" if d else "     Call: pass")
         if r["jev"]:
             j = r["jev"]["with_model"]
             print(f"     Jev: {r['jev']['pick'].replace('_', ' ')}  |  1 {100*j['1']:.0f}%  X {100*j['X']:.0f}%  2 {100*j['2']:.0f}%  |  over 2.5 {100*j['over_2.5']:.0f}%")
@@ -213,6 +216,14 @@ def report():
         return print("No finished matches to grade yet.")
     print(f"{len({r['match_id'] for r in rows})} matches, {len(rows)} predictions (predictions from the same match are not independent)")
     grade([(r["prediction"], truth(*final[r["match_id"]], *r["score"])) for r in rows])
+    graded = [r for r in rows if "decision" in r]
+    calls = [r for r in graded if r["decision"]]
+    if calls:
+        right = lambda rs: np.mean([decision.pick_hit(r["decision"]["pick"], *final[r["match_id"]]) for r in rs])
+        first = {}
+        for r in calls: first.setdefault(r["match_id"], r)
+        print(f"\nDecision rule: {len(calls)} calls in {len(graded)} predictions, {right(calls):.3f} right (expected {np.mean([r['decision']['p'] for r in calls]):.3f})")
+        print(f"First call of each match: {len(first)} matches, {right(first.values()):.3f} right")
     rows = [r for r in rows if r.get("jev")]
     if not rows:
         return

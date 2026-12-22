@@ -43,6 +43,12 @@ def test_view_matches_model():
     assert v["series"][-1][1] == v["now"] and v["now"]["1"] == live.predict(M, row()["odds"], 62, 1, 1)["1"]
     assert len(v["series"]) == 63 + 2 and len(dashboard.view(row(score=[3, 1]), 62, dashboard.History(M))["series"]) == 1
 
+def test_call_follows_the_shown_minute():
+    h = dashboard.History(M); h.limit = .6
+    v = dashboard.view(row(), 85, h)
+    assert v["call"]["text"] == "The match ends in a draw" and v["call"]["p"] == v["now"]["X"]
+    h.limit = .89; assert dashboard.view(row(), 62, h)["call"] is None
+
 def test_tracker_uses_requests_only_when_needed():
     with tempfile.TemporaryDirectory() as t:
         live.DATA = Path(t); api = Api(); tr = dashboard.Tracker(api, M)

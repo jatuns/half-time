@@ -9,7 +9,7 @@ clock is advanced locally and the probabilities are recomputed, which costs no r
 import argparse, json, math, sys, threading, time, webbrowser
 from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-import live
+import decision, live
 from config import ROOT
 from model import GoalModel
 
@@ -45,7 +45,7 @@ class History:
     """Win probability for every minute so far, rebuilt from the goal times."""
 
     def __init__(self, model):
-        self.model, self.cache = model, {}
+        self.model, self.cache, self.limit = model, {}, decision.threshold()
 
     def point(self, odds, t, hh, ha):
         key = (tuple(odds), t, hh, ha)
@@ -68,12 +68,14 @@ class History:
 def view(row, minute, history):
     goals = goal_list(row)
     now = history.point(row["odds"], minute, *row["score"])
+    call = decision.decide(now, *row["score"], history.limit)
     marks, h, a = [], 0, 0
     for m, side in goals or []:
         h += side == "home"; a += side == "away"
         marks.append({"minute": m, "side": side, "score": [h, a]})
     return {"id": row["match_id"], "league": row["league"], "home": row["home"], "away": row["away"], "status": row["status"],
-            "minute": minute, "score": row["score"], "now": now, "goals": marks, "red_cards": row["red_cards"],
+            "minute": minute, "score": row["score"], "now": now, "limit": history.limit,
+            "call": call and {"text": decision.PICKS[call["pick"]], "p": call["p"]}, "goals": marks, "red_cards": row["red_cards"],
             "series": history.series(row["odds"], goals, minute) if goals is not None else [[minute, now]]}
 
 

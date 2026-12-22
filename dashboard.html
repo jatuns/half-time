@@ -27,6 +27,7 @@ h2 { font-size:15px; margin:28px 0 8px }
 .dot { display:inline-block; width:10px; height:10px; border-radius:50%; margin-right:6px }
 .plot { position:relative } svg { display:block; width:100%; height:auto; touch-action:pan-y } svg text { fill:var(--ink2); font-size:12px }
 .tip { position:absolute; top:4px; pointer-events:none; background:var(--card); border:1px solid var(--line); border-radius:6px; padding:6px 10px; font-size:13px; white-space:nowrap }
+.call { margin:14px 0 18px; padding-top:14px; border-top:1px solid var(--line) } .call b { font-size:18px }
 .more { display:flex; flex-wrap:wrap; gap:6px 28px; margin-top:14px; padding-top:14px; border-top:1px solid var(--line); font-size:14px; color:var(--ink2) } .more b { color:var(--ink) }
 ul { list-style:none; margin:0; padding:0; background:var(--card); border:1px solid var(--line); border-radius:8px } li { display:flex; gap:16px; padding:10px 16px; border-top:1px solid var(--line) } li:first-child { border:0 } li span:nth-child(2) { flex:1 }
 @media (max-width:520px) { .score { font-size:16px; gap:10px } .score b { font-size:30px } .match { padding:16px } li .muted { display:none } }
@@ -83,12 +84,14 @@ function card(m) {
     const seg = el("i"), d = el("span", { className: "dot" }); seg.style.background = d.style.background = `var(${c})`; seg.style.flex = m.now[k] + " 0 0"; bar.append(seg);
     keys.append(el("div", {}, el("strong", {}, pct(m.now[k])), d, i === 1 ? "Draw" : label(m, i) + " win"));
   });
+  const call = el("div", { className: "call" }, el("div", { className: "muted" }, "Call"),
+    ...(m.call ? [el("b", {}, m.call.text), ` ${pct(m.call.p)} likely`] : [el("b", {}, "Pass"), ` No open outcome is likely enough (${pct(m.limit)}) without being nearly certain`]));
   const more = el("div", { className: "more" });
   for (const [t, k] of [["Over 2.5 goals", "over_2.5"], ["Both teams score", "btts"], ["Another goal", "another_goal"]]) more.append(el("span", {}, t + " ", el("b", {}, pct(m.now[k]))));
   if (m.red_cards) more.append(el("span", {}, "Red card shown: not included in these numbers"));
   return el("section", { className: "match" },
     el("div", { className: "top" }, el("span", {}, m.league), el("span", { className: "min" }, m.status === "HT" ? "Half-time" : m.status === "1H" && m.minute >= 45 ? "45+'" : m.minute >= 89 ? "89+'" : m.minute + "'")),
-    el("div", { className: "score" }, el("span", {}, m.home), el("b", {}, m.score.join(" - ")), el("span", {}, m.away)), bar, keys, chart(m), more);
+    el("div", { className: "score" }, el("span", {}, m.home), el("b", {}, m.score.join(" - ")), el("span", {}, m.away)), bar, keys, call, chart(m), more);
 }
 
 function list(title, items, first) {
