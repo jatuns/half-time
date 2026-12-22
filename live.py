@@ -40,19 +40,24 @@ def api_key():
 
 class Api:
     def __init__(self, key, reserve=5):
-        self.key, self.reserve, self.left, self.used = key, reserve, None, 0
+        self.key, self.reserve, self.left, self.used, self.minute = key, reserve, None, 0, None
 
     def get(self, path, **params):
         if self.left is not None and self.left <= self.reserve:
             raise ApiError(f"günlük istek hakkı bitmek üzere ({self.left} kaldı), durdum")
         if self.left is None and self.used >= 90:  # API kalan hakkı bildirmiyorsa kendimiz sayalım
             raise ApiError("bu çalıştırmada 90 istek yapıldı, istek hakkı bilinmediği için durdum")
+        if self.minute is not None and self.minute <= 1:  # dakikalık sınırı aşan hesap engellenebiliyor
+            print("dakikalık istek sınırına gelindi, 60 sn bekleniyor")
+            time.sleep(60)
         self.used += 1
         req = urllib.request.Request(f"{BASE}/{path}?{urllib.parse.urlencode(params)}", headers={"x-apisports-key": self.key})
         try:
             with urllib.request.urlopen(req, timeout=20) as r:
                 left = r.headers.get("x-ratelimit-requests-remaining")
                 self.left = int(left) if left and left.isdigit() else self.left
+                per_min = r.headers.get("x-ratelimit-remaining")
+                self.minute = int(per_min) if per_min and per_min.isdigit() else None
                 body = json.load(r)
         except urllib.error.HTTPError as e:
             raise ApiError(f"API {e.code} döndürdü ({path})") from None
@@ -140,7 +145,7 @@ def tick(api, model, all_leagues=False, max_odds=8, save=True):
             out.append({"zaman": now, "mac_id": fx["id"], "tarih": fx["date"][:10], "lig": lg["name"],
                         "ev": m["teams"]["home"]["name"], "dep": m["teams"]["away"]["name"], "durum": fx["status"]["short"],
                         "dakika": minute, "skor": [hh, ha], "oran": cache[fid], "tahmin": p,
-                        "kirmizi": sum(e.get("detail") in ("Red Card", "Second Yellow card") for e in ev),
+                        "kirmizi": sum((e.get("detail") or "").lower() in ("red card", "second yellow card") for e in ev),
                         "olaylar": [{"dk": e["time"]["elapsed"], "uz": e["time"].get("extra"), "takim": e["team"]["name"],
                                      "tur": e["type"], "detay": e.get("detail")} for e in ev if e["type"] in ("Goal", "Card")]})
     finally:  # yarıda kesilse de harcanan istekler boşa gitmesin

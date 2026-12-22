@@ -61,7 +61,9 @@ python test_live.py
 
 Tüm canlı maçlar 1 istekle gelir; her maçın oranı bir kez, ayrı istekle çekilip saklanır. Ücretsiz plan günde 100 istek verir. Tahminler, gol dakikaları ve kartlar `data/live/` içinde birikir ve Git'e girmez.
 
-Canlı bağlantı şimdiye kadar yalnızca örnek yanıtlarla test edildi, gerçek API anahtarıyla henüz denenmedi.
+Lig numaraları, fikstür ve oranlar gerçek API ile doğrulandı. Oynanan bir maç üzerinde henüz denenmedi.
+
+Ücretsiz planda dakikada 10 istek sınırı var; `live.py` sınıra gelince 60 saniye bekler.
 
 ## Model hakkında not
 

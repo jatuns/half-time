@@ -40,6 +40,18 @@ def test_oran_secimi():
     r[0]["bookmakers"].append(json.loads(json.dumps(r[0]["bookmakers"][0]).replace('"1.6"', '"1.5"').replace('"Demo"', '"Bet365"')))
     assert live.parse_odds(r)[0] == 1.5 and live.parse_odds([]) is None
 
+def test_dakikalik_sinir():
+    class R(io.BytesIO):
+        headers = {"x-ratelimit-remaining": "1"}
+    old, slept = (urllib.request.urlopen, live.time.sleep), []
+    try:
+        urllib.request.urlopen = lambda *a, **k: R(b'{"errors": [], "response": []}')
+        live.time.sleep = slept.append
+        api = live.Api("test"); api.get("fixtures"); assert slept == []
+        api.get("fixtures"); assert slept == [60]
+    finally:
+        urllib.request.urlopen, live.time.sleep = old
+
 def test_dakika():
     f = lambda s, e: live.match_minute({"short": s, "elapsed": e})
     assert [f("1H", 47), f("HT", 45), f("2H", 90), f("ET", 100), f("NS", None)] == [45, 45, 89, None, None]
