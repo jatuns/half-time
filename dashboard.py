@@ -219,10 +219,12 @@ def serve(source, port):
 def main():
     a = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     a.add_argument("--demo", action="store_true"); a.add_argument("--all-leagues", action="store_true")
+    a.add_argument("--leagues", type=int, nargs="+", metavar="ID", help="follow these API-Football league ids instead")
     a.add_argument("--every", type=int, default=3, metavar="MIN", help="minutes between score checks (default 3)")
     a.add_argument("--port", type=int, default=8000); a.add_argument("--no-browser", action="store_true")
     v = a.parse_args()
     if v.every < 1: a.error("--every must be at least 1")
+    if v.leagues: live.follow(v.leagues)
     model = GoalModel.load(ROOT / "models" / "goal_model.json")
     try:
         source = Demo(model) if v.demo else Tracker(live.Api(live.api_key()), model, v.every, v.all_leagues)

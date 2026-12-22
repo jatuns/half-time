@@ -52,6 +52,14 @@ def test_per_minute_limit():
     finally:
         urllib.request.urlopen, live.time.sleep = old
 
+def test_league_choice():
+    before = dict(live.LEAGUES)
+    try:
+        live.follow([94]); assert live.tick(Fake(), M, save=False)[0] == []
+        live.follow([203]); assert len(live.tick(Fake(), M, save=False)[0]) == 2
+    finally:
+        live.LEAGUES.clear(); live.LEAGUES.update(before)
+
 def test_minute():
     f = lambda s, e: live.match_minute({"short": s, "elapsed": e})
     assert [f("1H", 47), f("HT", 45), f("2H", 90), f("ET", 100), f("NS", None)] == [45, 45, 89, None, None]

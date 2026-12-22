@@ -80,6 +80,24 @@ The included model was refitted on all the data after testing. The results above
 | `python live.py --watch 10 --jev` | Also ask Jev for a decision |
 | `python live.py --settle` | Fetch final scores and grade the predictions |
 
+### Leagues
+
+By default the scripts follow the Premier League, La Liga, Serie A, Bundesliga, Ligue 1, the Turkish Super Lig and the Champions League. Use `--leagues` with API-Football league ids to follow others, for example `--leagues 94` for the Portuguese Primeira Liga.
+
+| League | Test matches | Match result accuracy at half-time |
+|---|---|---|
+| Bundesliga | 927 | 64.0% |
+| Ligue 1 | 936 | 63.9% |
+| Serie A | 1,160 | 62.2% |
+| La Liga | 1,171 | 61.9% |
+| Premier League | 1,160 | 61.8% |
+| Super Lig | 1,026 | 61.8% |
+| Champions League | not in the dataset | not measured |
+
+The model is trained on all 22 leagues with half-time scores. Training on only the six domestic leagues above was tested and gave no measurable improvement.
+
+Champions League predictions rely on the same odds-based method but have not been validated. In December 2026 the API reported no odds coverage for the current Champions League season; without odds, a match gets no prediction.
+
 ### Dashboard
 
 `dashboard.py` shows the same predictions in the browser, with the win probability for every minute so far.
@@ -97,7 +115,9 @@ One request returns every live match. Pre-match odds take one more request per m
 
 Predictions, goal times and cards are stored in `data/live/`, which Git ignores.
 
-League ids, fixtures and odds have been verified against the real API. The script has not yet been run on a match in play.
+The free plan only serves fixtures from yesterday to tomorrow, so run `--settle` no later than the day after a match.
+
+The live pipeline has been checked against the real API on matches in play.
 
 ## Jev as the decision step
 

@@ -16,9 +16,8 @@ from model import GoalModel, markets, odds_to_lambdas
 
 DATA = ROOT / "data" / "live"
 BASE = "https://v3.football.api-sports.io"
-# API-Football ids of major leagues covered by the training data
-LEAGUES = {39: "England", 140: "Spain", 135: "Italy", 78: "Germany", 61: "France", 203: "Turkey",
-           88: "Netherlands", 94: "Portugal", 144: "Belgium", 40: "England 2", 197: "Greece", 179: "Scotland"}
+# API-Football ids of the followed leagues. The training data covers all but the Champions League.
+LEAGUES = {39: "England", 140: "Spain", 135: "Italy", 78: "Germany", 61: "France", 203: "Turkey", 2: "Champions League"}
 MS, AU = "Match Winner", "Goals Over/Under"  # market names used by the API
 DONE = {"FT", "AET", "PEN"}
 
@@ -162,6 +161,12 @@ def tick(api, model, all_leagues=False, max_odds=8, save=True, decider=None):
     return out, waiting
 
 
+def follow(ids):
+    """Follow these league ids instead of the default ones."""
+    LEAGUES.clear()
+    LEAGUES.update({i: "" for i in ids})
+
+
 def show(rows, waiting, left):
     if not rows:
         print("No live match to predict right now (no match in the selected leagues, or no odds available).")
@@ -248,9 +253,10 @@ def main():
     a = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     a.add_argument("--demo", action="store_true"); a.add_argument("--settle", action="store_true"); a.add_argument("--check", action="store_true"); a.add_argument("--jev", action="store_true", help="add a Jev decision to each prediction")
     a.add_argument("--watch", type=int, metavar="MIN", help="repeat every MIN minutes")
-    a.add_argument("--all-leagues", action="store_true"); a.add_argument("--max-odds", type=int, default=8, help="maximum odds requests per pass")
+    a.add_argument("--all-leagues", action="store_true"); a.add_argument("--leagues", type=int, nargs="+", metavar="ID", help="follow these API-Football league ids instead"); a.add_argument("--max-odds", type=int, default=8, help="maximum odds requests per pass")
     v = a.parse_args()
     if v.watch is not None and v.watch < 1: a.error("--watch must be at least 1")
+    if v.leagues: follow(v.leagues)
     try:
         api = DemoApi() if v.demo else Api(api_key())
         if v.check and not v.demo: return check(api)
