@@ -3,23 +3,12 @@ import json
 import numpy as np, pandas as pd, lightgbm as lgb
 from scipy.optimize import minimize_scalar
 from sklearn.linear_model import PoissonRegressor
+from dataset import TEST, VALID, load_matches
 from model import *
 
-VALID, TEST = "2022-07-01", "2023-07-01"
 rng = np.random.default_rng(0)
 
-d = pd.read_csv("data/raw/Matches.csv", low_memory=False, parse_dates=["MatchDate"])
-n0 = len(d)
-odd = ["OddHome", "OddDraw", "OddAway", "Over25", "Under25"]
-d = d.dropna(subset=["HTHome", "HTAway", "FTHome", "FTAway"] + odd)
-d = d[(d[odd] > 1).all(axis=1)]
-d = d[(1 / d.OddHome + 1 / d.OddDraw + 1 / d.OddAway).between(1, 1.25) & (1 / d.Over25 + 1 / d.Under25).between(1, 1.25)]
-L = odds_to_lambdas(*(d[c] for c in odd))
-d["lh"], d["la"] = L[:, 0], L[:, 1]
-d = d.dropna(subset=["lh", "la"]).sort_values("MatchDate", kind="stable").reset_index(drop=True)
-for c in ("HTHome", "HTAway", "FTHome", "FTAway"):
-    d[c] = d[c].astype(int)
-d["h2"], d["a2"] = d.FTHome - d.HTHome, d.FTAway - d.HTAway
+d, n0 = load_matches()
 tr, va, te = d[d.MatchDate < VALID], d[(d.MatchDate >= VALID) & (d.MatchDate < TEST)], d[d.MatchDate >= TEST]
 print(f"raw {n0} -> used {len(d)} | train {len(tr)} validation {len(va)} test {len(te)} ({te.MatchDate.min().date()}..{te.MatchDate.max().date()})")
 A = lambda x, *c: [x[k].to_numpy() for k in c]
@@ -46,6 +35,7 @@ def fit_all(x):
 
 
 glm = GoalModel(fit_all(tr))
+json.dump(glm.p, open("models/goal_model_train.json", "w", encoding="utf-8"), indent=1)  # used by backtest_jev.py
 # Baseline 1: ignore the score; a fixed share of the odds-implied goals falls in the second half
 sh, sa = tr.h2.sum() / tr.lh.sum(), tr.a2.sum() / tr.la.sum()
 

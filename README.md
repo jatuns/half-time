@@ -68,7 +68,7 @@ The included model was refitted on all the data after testing. The results above
 
 `live.py` fetches matches in play from [API-Football](https://www.api-football.com), predicts their outcome and logs each prediction before the match ends.
 
-1. Get a free API key, copy `.env.example` to `.env` and add the key. Git ignores `.env`.
+1. Get a free API key, copy `.env.example` to `.env` and add it as `API_FOOTBALL_KEY`. Git ignores `.env`.
 2. Run the commands you need:
 
 | Command | Purpose |
@@ -77,6 +77,7 @@ The included model was refitted on all the data after testing. The results above
 | `python live.py --check` | Verify the key, league ids and odds markets |
 | `python live.py` | Predict the matches in play |
 | `python live.py --watch 10` | Repeat every 10 minutes |
+| `python live.py --watch 10 --jev` | Also ask Jev for a decision |
 | `python live.py --settle` | Fetch final scores and grade the predictions |
 
 One request returns every live match. Pre-match odds take one more request per match and are then cached. The free plan allows 100 requests per day and 10 per minute; `live.py` pauses at the per-minute limit and stops before the daily quota runs out.
@@ -85,9 +86,30 @@ Predictions, goal times and cards are stored in `data/live/`, which Git ignores.
 
 League ids, fixtures and odds have been verified against the real API. The script has not yet been run on a match in play.
 
+## Jev as the decision step
+
+[Jev](https://docs.typesafe.ai) is a hosted model from TypeSafe AI that answers typed questions with probabilities. Here it picks the prediction most likely to be right, or passes. To measure whether it adds anything, it answers the same questions twice:
+
+- **Jev alone** sees the minute, score, pre-match odds and, in live matches, red cards.
+- **Jev + goal model** also sees the goal model's probabilities.
+
+Team names are left out so that Jev cannot recall the result of a past match.
+
+To use it, add a [TypeSafe key](https://console.typesafe.ai/keys) to `.env` as `TYPESAFE_API_KEY`. Jev is a paid service, priced at $0.042 per million input tokens in December 2026.
+
+`backtest_jev.py` compares the goal model, Jev alone and the two together on past matches at half-time. It uses the goal model trained only on matches up to June 2022, and needs `data/raw/Matches.csv`.
+
+```
+python backtest_jev.py --dry-run    # show a request and the estimated cost
+python backtest_jev.py --n 1000     # about 0.7 million tokens, roughly $0.03
+```
+
+The comparison has not been run yet, so there are no Jev results to report.
+
 ## Tests
 
 ```
 python test_model.py
 python test_live.py
+python test_jev.py
 ```

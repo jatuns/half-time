@@ -4,15 +4,16 @@ python live.py --check         verify the key, league ids and odds markets (3 re
 python live.py --demo          try it without a key (invented matches from samples/)
 python live.py                 matches in play (1 request + 1 per match without cached odds)
 python live.py --watch 10      repeat every 10 minutes
+python live.py --jev           also ask Jev for a decision (combine with --watch)
 python live.py --settle        fetch final scores and grade the predictions
 """
-import argparse, json, math, os, sys, time, urllib.error, urllib.parse, urllib.request
+import argparse, json, math, sys, time, urllib.error, urllib.parse, urllib.request
 from datetime import datetime, timezone
-from pathlib import Path
 import numpy as np
+import jev
+from config import ROOT, read_key
 from model import GoalModel, markets, odds_to_lambdas
 
-ROOT = Path(__file__).parent
 DATA = ROOT / "data" / "live"
 BASE = "https://v3.football.api-sports.io"
 # API-Football ids of major leagues covered by the training data
@@ -27,12 +28,7 @@ class ApiError(RuntimeError):
 
 
 def api_key():
-    key = os.environ.get("API_FOOTBALL_KEY", "")
-    env = ROOT / ".env"
-    if not key and env.exists():
-        for line in env.read_text(encoding="utf-8-sig").splitlines():
-            if line.strip().startswith("API_FOOTBALL_KEY="):
-                key = line.split("=", 1)[1].strip().strip("\"'")
+    key = read_key("API_FOOTBALL_KEY")
     if not key:
         raise ApiError("No API key found. Copy .env.example to .env and add your key, or try --demo.")
     return key
@@ -121,7 +117,7 @@ def read(name):
     return [json.loads(x) for x in f.read_text(encoding="utf-8").splitlines() if x.strip()] if f.exists() else []
 
 
-def tick(api, model, all_leagues=False, max_odds=8, save=True):
+def tick(api, model, all_leagues=False, max_odds=8, save=True, decider=None):
     """One pass: live matches -> odds (fetched once, then cached) -> predictions."""
     now = datetime.now(timezone.utc).isoformat(timespec="seconds")
     cache, out, asked, waiting = load_odds() if save else {}, [], 0, 0
@@ -143,10 +139,19 @@ def tick(api, model, all_leagues=False, max_odds=8, save=True):
             if not p:
                 continue
             ev = m.get("events") or []
+            cards = [e for e in ev if (e.get("detail") or "").lower() in ("red card", "second yellow card")]
+            decision = None
+            if decider:
+                home = m["teams"]["home"]["name"]
+                reds = (sum(e["team"]["name"] == home for e in cards), sum(e["team"]["name"] != home for e in cards))
+                try:
+                    decision = jev.decide(decider, cache[fid], minute, hh, ha, p, reds)
+                except jev.JevError as e:  # keep the model's prediction even if Jev fails
+                    print(f"Jev skipped: {e}")
             out.append({"time": now, "match_id": fx["id"], "date": fx["date"][:10], "league": lg["name"],
                         "home": m["teams"]["home"]["name"], "away": m["teams"]["away"]["name"], "status": fx["status"]["short"],
                         "minute": minute, "score": [hh, ha], "odds": cache[fid], "prediction": p,
-                        "red_cards": sum((e.get("detail") or "").lower() in ("red card", "second yellow card") for e in ev),
+                        "jev": decision, "red_cards": len(cards),
                         "events": [{"minute": e["time"]["elapsed"], "extra": e["time"].get("extra"), "team": e["team"]["name"],
                                      "type": e["type"], "detail": e.get("detail")} for e in ev if e["type"] in ("Goal", "Card")]})
     finally:  # keep what was already fetched, even if interrupted
@@ -164,6 +169,9 @@ def show(rows, waiting, left):
         p = r["prediction"]
         print(f"\n{r['minute']:>2}'  {r['home']} {r['score'][0]}-{r['score'][1]} {r['away']}  ({r['league']})")
         print(f"     1 {100*p['1']:.0f}%  X {100*p['X']:.0f}%  2 {100*p['2']:.0f}%  |  over 2.5 {100*p['over_2.5']:.0f}%  |  both score {100*p['btts']:.0f}%  |  another goal {100*p['another_goal']:.0f}%")
+        if r["jev"]:
+            j = r["jev"]["with_model"]
+            print(f"     Jev: {r['jev']['pick'].replace('_', ' ')}  |  1 {100*j['1']:.0f}%  X {100*j['X']:.0f}%  2 {100*j['2']:.0f}%  |  over 2.5 {100*j['over_2.5']:.0f}%")
         if r["red_cards"]:
             print("     ! Red card shown; the model does not account for it.")
     if waiting: print(f"\nOdds not fetched for {waiting} matches this pass (--max-odds limit).")
@@ -199,12 +207,27 @@ def report():
     if not rows:
         return print("No finished matches to grade yet.")
     print(f"{len({r['match_id'] for r in rows})} matches, {len(rows)} predictions (predictions from the same match are not independent)")
-    ys = [(r["prediction"], truth(*final[r["match_id"]], *r["score"])) for r in rows]
-    ll = lambda q: -math.log(max(q, 1e-9))
+    grade([(r["prediction"], truth(*final[r["match_id"]], *r["score"])) for r in rows])
+    rows = [r for r in rows if r.get("jev")]
+    if not rows:
+        return
+    print(f"\nPredictions with a Jev decision: {len(rows)}")
+    for name, get in (("Goal model", lambda r: r["prediction"]), ("Jev alone", lambda r: r["jev"]["alone"]), ("Jev + goal model", lambda r: r["jev"]["with_model"])):
+        print(f"\n{name}")
+        grade([(get(r), truth(*final[r["match_id"]], *r["score"])) for r in rows])
+    made = [r for r in rows if r["jev"]["pick"] != "pass"]
+    if made:
+        hit = lambda f: np.mean([jev.pick_hit(f(r), *final[r["match_id"]]) for r in made])
+        print(f"\nPicks: {len(made)} of {len(rows)}. Jev right {hit(lambda r: r['jev']['pick']):.3f}, model's top pick right {hit(lambda r: jev.model_pick(r['prediction'], *r['score'])):.3f}")
+
+
+def grade(ys):
+    ll = lambda q: -math.log(min(max(q, .01), .99))
     print(f"{'market':<14}{'accuracy':>10}{'log loss':>11}")
     top = [max("1X2", key=p.get) for p, _ in ys]
     print(f"{'match result':<14}{np.mean([y[t] for t, (_, y) in zip(top, ys)]):>10.3f}{np.mean([ll(sum(p[k] for k in '1X2' if y[k])) for p, y in ys]):>11.3f}")
     for k in ("over_2.5", "btts", "another_goal"):
+        if k not in ys[0][0]: continue
         print(f"{k:<14}{np.mean([(p[k] > .5) == y[k] for p, y in ys]):>10.3f}{np.mean([ll(p[k] if y[k] else 1 - p[k]) for p, y in ys]):>11.3f}")
 
 
@@ -223,7 +246,7 @@ def check(api):
 def main():
     for s in (sys.stdout, sys.stderr): s.reconfigure(encoding="utf-8", errors="replace")
     a = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    a.add_argument("--demo", action="store_true"); a.add_argument("--settle", action="store_true"); a.add_argument("--check", action="store_true")
+    a.add_argument("--demo", action="store_true"); a.add_argument("--settle", action="store_true"); a.add_argument("--check", action="store_true"); a.add_argument("--jev", action="store_true", help="add a Jev decision to each prediction")
     a.add_argument("--watch", type=int, metavar="MIN", help="repeat every MIN minutes")
     a.add_argument("--all-leagues", action="store_true"); a.add_argument("--max-odds", type=int, default=8, help="maximum odds requests per pass")
     v = a.parse_args()
@@ -233,16 +256,17 @@ def main():
         if v.check and not v.demo: return check(api)
         if v.settle and not v.demo: return settle(api)
         model = GoalModel.load(ROOT / "models" / "goal_model.json")
+        decider = jev.Jev() if v.jev else None
         if v.demo: print("DEMO: the matches and odds are invented.")
         while True:
             try:
-                show(*tick(api, model, v.all_leagues, v.max_odds, save=not v.demo), api.left)
+                show(*tick(api, model, v.all_leagues, v.max_odds, save=not v.demo, decider=decider), api.left)
             except ApiError as e:
                 if not v.watch or "quota" in str(e): raise
                 print(f"{e}; retrying on the next pass")
             if not v.watch or v.demo: break
             time.sleep(v.watch * 60)
-    except ApiError as e:
+    except (ApiError, jev.JevError) as e:
         sys.exit(str(e))
     except KeyboardInterrupt:
         print("stopped")
