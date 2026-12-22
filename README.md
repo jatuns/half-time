@@ -47,6 +47,22 @@ python predict.py --oran 1.60 4.00 5.50 --ustalt 1.80 2.00 --skor 0-1 --dakika 4
 python train.py        # yeniden eğit ve test et
 python charts.py       # grafikler
 python test_model.py   # kontroller
+python test_live.py
 ```
+
+## Canlı maçlar
+
+`live.py`, oynanan maçları [API-Football](https://www.api-football.com)'dan alır, tahmin üretir ve maç bitmeden kaydeder. Anahtarsız denemek için `python live.py --demo` (uydurma maçlar).
+
+1. Ücretsiz anahtar al, `.env.example` dosyasını `.env` adıyla kopyalayıp anahtarı içine yaz. `.env` Git'e girmez.
+2. `python live.py --kontrol` ile anahtarı, lig numaralarını ve oran pazarlarını doğrula.
+3. `python live.py` tek tur, `python live.py --izle 10` 10 dakikada bir.
+4. Maçlar bitince `python live.py --sonuc` tahminleri gerçek sonuçla puanlar.
+
+Tüm canlı maçlar 1 istekle gelir; her maçın oranı bir kez, ayrı istekle çekilip saklanır. Ücretsiz plan günde 100 istek verir. Tahminler, gol dakikaları ve kartlar `data/live/` içinde birikir ve Git'e girmez.
+
+Canlı bağlantı şimdiye kadar yalnızca örnek yanıtlarla test edildi, gerçek API anahtarıyla henüz denenmedi.
+
+## Model hakkında not
 
 Depodaki model, test bittikten sonra tüm veriyle yeniden eğitilmiştir. Yukarıdaki sonuçlar yalnızca Haziran 2022'ye kadarki veriyle eğitilen sürüme aittir.
