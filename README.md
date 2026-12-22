@@ -80,6 +80,19 @@ The included model was refitted on all the data after testing. The results above
 | `python live.py --watch 10 --jev` | Also ask Jev for a decision |
 | `python live.py --settle` | Fetch final scores and grade the predictions |
 
+### Dashboard
+
+`dashboard.py` shows the same predictions in the browser, with the win probability for every minute so far.
+
+```
+python dashboard.py --demo    # replay an invented match, no key needed
+python dashboard.py           # follow today's matches
+```
+
+It checks the score every 3 minutes (`--every` changes this), and only while a match is on. Between checks it advances the clock itself and recomputes the probabilities, which costs no requests. If the requests left today would not last until the final whistle, it checks less often. The page is served to your own computer only, and the computer has to stay awake.
+
+### Requests and stored data
+
 One request returns every live match. Pre-match odds take one more request per match and are then cached. The free plan allows 100 requests per day and 10 per minute; `live.py` pauses at the per-minute limit and stops before the daily quota runs out.
 
 Predictions, goal times and cards are stored in `data/live/`, which Git ignores.
@@ -112,4 +125,5 @@ The comparison has not been run yet, so there are no Jev results to report.
 python test_model.py
 python test_live.py
 python test_jev.py
+python test_dashboard.py
 ```

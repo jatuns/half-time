@@ -1,0 +1,123 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>half-time live</title>
+<style>
+:root { color-scheme: light; --bg:#f4f5f3; --card:#fff; --ink:#191919; --ink2:#666; --line:#e4e6e2; --home:#257de0; --draw:#f47230; --away:#00b894; --live:#c4302f; --goal:#8a8f87 }
+@media (prefers-color-scheme: dark) { :root { color-scheme: dark; --bg:#101110; --card:#191919; --ink:#efefef; --ink2:#9c9c9c; --line:#30322f; --home:#338ced; --draw:#e76624; --away:#00a888; --live:#ff7b78; --goal:#7b8078 } }
+* { box-sizing: border-box }
+body { margin:0; background:var(--bg); color:var(--ink); font:16px/1.45 system-ui,"Segoe UI",sans-serif; font-variant-numeric:tabular-nums }
+main { max-width:920px; margin:0 auto; padding:24px 16px 48px }
+header { display:flex; flex-wrap:wrap; gap:4px 20px; align-items:baseline; margin-bottom:20px }
+h1 { font-size:20px; margin:0; flex:1 }
+h2 { font-size:15px; margin:28px 0 8px }
+.meta, .muted { color:var(--ink2); font-size:14px }
+.note { background:var(--card); border:1px solid var(--line); border-radius:8px; padding:12px 16px; margin-bottom:16px }
+.match { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:20px; margin-bottom:16px }
+.top { display:flex; justify-content:space-between; font-size:14px; color:var(--ink2) }
+.min { color:var(--live); font-weight:600 }
+.score { display:grid; grid-template-columns:1fr auto 1fr; gap:16px; align-items:center; margin:10px 0 18px; font-size:20px; font-weight:600 }
+.score > :first-child { text-align:right } .score b { font-size:40px; line-height:1; white-space:nowrap }
+.bar { display:flex; gap:2px; height:12px } .bar i { border-radius:2px; min-width:2px; transition:flex-grow .4s }
+.keys { display:grid; grid-template-columns:repeat(3,1fr); margin:8px 0 16px; font-size:14px; color:var(--ink2) }
+.keys strong { display:block; font-size:24px; color:var(--ink); line-height:1.2 }
+.keys > :nth-child(2) { text-align:center } .keys > :nth-child(3) { text-align:right }
+.dot { display:inline-block; width:10px; height:10px; border-radius:50%; margin-right:6px }
+.plot { position:relative } svg { display:block; width:100%; height:auto; touch-action:pan-y } svg text { fill:var(--ink2); font-size:12px }
+.tip { position:absolute; top:4px; pointer-events:none; background:var(--card); border:1px solid var(--line); border-radius:6px; padding:6px 10px; font-size:13px; white-space:nowrap }
+.more { display:flex; flex-wrap:wrap; gap:6px 28px; margin-top:14px; padding-top:14px; border-top:1px solid var(--line); font-size:14px; color:var(--ink2) } .more b { color:var(--ink) }
+ul { list-style:none; margin:0; padding:0; background:var(--card); border:1px solid var(--line); border-radius:8px } li { display:flex; gap:16px; padding:10px 16px; border-top:1px solid var(--line) } li:first-child { border:0 } li span:nth-child(2) { flex:1 }
+@media (max-width:520px) { .score { font-size:16px; gap:10px } .score b { font-size:30px } .match { padding:16px } li .muted { display:none } }
+@media (prefers-reduced-motion: reduce) { .bar i { transition:none } }
+</style>
+</head>
+<body>
+<main>
+<header><h1>half-time live</h1><span class="meta" id="meta" role="status"></span></header>
+<div id="notes"></div><div id="matches"></div><div id="lists"></div>
+</main>
+<script>
+const $ = id => document.getElementById(id), pct = p => p > 0 && p < .005 ? "<1%" : p < 1 && p >= .995 ? ">99%" : Math.round(100 * p) + "%";
+const SIDES = [["1", "home", "--home"], ["X", "Draw", "--draw"], ["2", "away", "--away"]];
+function el(tag, props = {}, ...kids) { const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e }
+function svg(tag, attrs, text) { const e = document.createElementNS("http://www.w3.org/2000/svg", tag); for (const k in attrs) e.setAttribute(k, attrs[k]); if (text) e.textContent = text; return e }
+const label = (m, i) => i === 1 ? "Draw" : m[SIDES[i][1]];
+const hover = {}, drawn = {};
+
+function chart(m) {
+  const W = Math.max(260, $("matches").clientWidth - (innerWidth > 520 ? 42 : 34)), H = W < 520 ? 210 : 260, L = 44, R = 12, T = 26, B = 26, x = t => L + t / 90 * (W - L - R), y = p => T + (1 - p) * (H - T - B);
+  const box = el("div", { className: "plot" });
+  const s = svg("svg", { viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": `Win probability by minute, now ${label(m,0)} ${pct(m.now["1"])}, draw ${pct(m.now.X)}, ${label(m,2)} ${pct(m.now["2"])}` });
+  for (const p of [0, .25, .5, .75, 1]) s.append(svg("line", { x1: L, x2: W - R, y1: y(p), y2: y(p), stroke: "var(--line)" }), svg("text", { x: L - 8, y: y(p) + 4, "text-anchor": "end" }, pct(p)));
+  for (const t of W < 520 ? [0, 45, 90] : [0, 15, 30, 45, 60, 75, 90]) s.append(svg("text", { x: x(t), y: H - 6, "text-anchor": t === 90 ? "end" : "middle" }, t + "'"));
+  let last = -99;
+  for (const g of m.goals) {
+    s.append(svg("line", { x1: x(g.minute), x2: x(g.minute), y1: T, y2: H - B, stroke: "var(--goal)" }));
+    if (x(g.minute) - last > 34) { s.append(svg("text", { x: x(g.minute), y: T - 9, "text-anchor": g.minute > 86 ? "end" : "middle" }, g.score.join("-"))); last = x(g.minute) }
+  }
+  for (const [k, , c] of SIDES) {
+    s.append(svg("path", { d: m.series.map(([t, p], i) => (i ? "L" : "M") + x(t).toFixed(1) + " " + y(p[k]).toFixed(1)).join(""), fill: "none", stroke: `var(${c})`, "stroke-width": 2.5, "stroke-linejoin": "round" }));
+    s.append(svg("circle", { cx: x(m.minute), cy: y(m.now[k]), r: 5, fill: `var(${c})`, stroke: "var(--card)", "stroke-width": 2 }));
+  }
+  const cross = svg("line", { y1: T, y2: H - B, stroke: "var(--ink2)", visibility: "hidden" }), tip = el("div", { className: "tip", hidden: true });
+  s.append(cross); box.append(s, tip);
+  const show = t => {
+    const hit = m.series.filter(q => q[0] === t).pop();
+    cross.setAttribute("visibility", hit ? "visible" : "hidden"); tip.hidden = !hit;
+    if (!hit) return;
+    cross.setAttribute("x1", x(t)); cross.setAttribute("x2", x(t));
+    tip.replaceChildren(el("div", {}, `Minute ${t}`), ...SIDES.map(([k, , c], i) => { const d = el("span", { className: "dot" }); d.style.background = `var(${c})`; return el("div", {}, d, `${label(m, i)} ${pct(hit[1][k])}`) }));
+    const f = x(t) / W; tip.style.left = f < .5 ? `calc(${100 * f}% + 10px)` : ""; tip.style.right = f < .5 ? "" : `calc(${100 * (1 - f)}% + 10px)`;
+  };
+  s.onpointermove = e => { const r = s.getBoundingClientRect(); hover[m.id] = Math.min(m.minute, Math.max(0, Math.round(((e.clientX - r.left) / r.width * W - L) / (W - L - R) * 90))); show(hover[m.id]) };
+  s.onpointerleave = () => { delete hover[m.id]; show(null) };
+  if (m.id in hover) show(hover[m.id]);
+  return box;
+}
+
+function card(m) {
+  const bar = el("div", { className: "bar" }), keys = el("div", { className: "keys" });
+  SIDES.forEach(([k, , c], i) => {
+    const seg = el("i"), d = el("span", { className: "dot" }); seg.style.background = d.style.background = `var(${c})`; seg.style.flex = m.now[k] + " 0 0"; bar.append(seg);
+    keys.append(el("div", {}, el("strong", {}, pct(m.now[k])), d, i === 1 ? "Draw" : label(m, i) + " win"));
+  });
+  const more = el("div", { className: "more" });
+  for (const [t, k] of [["Over 2.5 goals", "over_2.5"], ["Both teams score", "btts"], ["Another goal", "another_goal"]]) more.append(el("span", {}, t + " ", el("b", {}, pct(m.now[k]))));
+  if (m.red_cards) more.append(el("span", {}, "Red card shown: not included in these numbers"));
+  return el("section", { className: "match" },
+    el("div", { className: "top" }, el("span", {}, m.league), el("span", { className: "min" }, m.status === "HT" ? "Half-time" : m.status === "1H" && m.minute >= 45 ? "45+'" : m.minute >= 89 ? "89+'" : m.minute + "'")),
+    el("div", { className: "score" }, el("span", {}, m.home), el("b", {}, m.score.join(" - ")), el("span", {}, m.away)), bar, keys, chart(m), more);
+}
+
+function list(title, items, first) {
+  return items.length ? [el("h2", {}, title), el("ul", {}, ...items.map(f => el("li", {}, el("span", {}, first(f)), el("span", {}, `${f.home} - ${f.away}`), el("span", { className: "muted" }, f.league))))] : [];
+}
+
+function render(s) {
+  const ago = s.checked ? Math.max(0, Math.floor((Date.now() - new Date(s.checked)) / 60000)) : null;
+  $("meta").textContent = s.demo ? "Demo: invented match" : [ago === null ? "" : `Score checked ${ago ? ago + " min ago" : "just now"}`, s.matches.length ? `every ${s.interval} min` : "", s.requests_left === null ? "" : `${s.requests_left} requests left today`].filter(Boolean).join(" · ");
+  const notes = [];
+  if (s.error) notes.push(el("div", { className: "note" }, "Problem: " + s.error));
+  if (!s.matches.length && !s.error) notes.push(el("div", { className: "note" }, s.upcoming.length ? "No match in play. This page updates by itself after kick-off." : "No match in play and none left today in the followed leagues."));
+  $("notes").replaceChildren(...notes);
+  const sig = innerWidth + JSON.stringify(s.matches.map(m => [m.id, m.minute, m.score, m.status, m.goals, m.red_cards]));
+  if (drawn.sig !== sig) { drawn.sig = sig; $("matches").replaceChildren(...s.matches.map(card)) }
+  const time = f => new Date(f.kickoff).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false });
+  $("lists").replaceChildren(...list("Started, no prediction available", s.waiting, time), ...list("Later today", s.upcoming, time), ...list("Finished", s.finished, f => f.final.join("-")));
+}
+
+let latest;
+addEventListener("resize", () => latest && render(latest));
+
+async function loop() {
+  let wait = 5000;
+  try { const s = await (await fetch("/state")).json(); render(latest = s); if (s.demo) wait = 1000 }
+  catch { $("meta").textContent = "Connection lost. Is dashboard.py still running?" }
+  setTimeout(loop, wait);
+}
+loop();
+</script>
+</body>
+</html>
