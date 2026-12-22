@@ -1,5 +1,5 @@
 {
- "aciklama": "Uydurma maçlar; API-Football yanıt biçimini taklit eder.",
+ "description": "Invented matches in the API-Football response format.",
  "fixtures": [
   {
    "fixture": {
@@ -12,7 +12,7 @@
    },
    "league": {
     "id": 203,
-    "name": "Demo Lig"
+    "name": "Demo League"
    },
    "teams": {
     "home": {
@@ -57,7 +57,7 @@
    },
    "league": {
     "id": 203,
-    "name": "Demo Lig"
+    "name": "Demo League"
    },
    "teams": {
     "home": {
@@ -124,7 +124,7 @@
    },
    "league": {
     "id": 203,
-    "name": "Demo Lig"
+    "name": "Demo League"
    },
    "teams": {
     "home": {
@@ -157,7 +157,7 @@
    },
    "league": {
     "id": 203,
-    "name": "Demo Lig"
+    "name": "Demo League"
    },
    "teams": {
     "home": {

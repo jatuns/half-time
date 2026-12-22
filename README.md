@@ -1,70 +1,93 @@
-# half-time: devre arası gol modeli
+# half-time
 
-Maç öncesi oranlara ve anlık skora bakıp maçın nasıl biteceğini tahmin eder. Eğlence ve merak projesidir, bahis tavsiyesi değildir.
+Predicts how a football match will end from its pre-match odds and current score. Built out of curiosity, for fun. It is not betting advice.
 
-![Maç boyunca kazanma olasılığı](reports/canli_olasilik.png)
+![Win probability through the match](reports/live_probability.png)
 
-## Nasıl çalışır?
+## How it works
 
-1. 1X2 ve 2.5 üst/alt oranlarından marj temizlenir, iki takımın gol beklentisi çıkarılır.
-2. Poisson regresyonu, bu beklenti ve devre skorundan ikinci yarı gol beklentisini tahmin eder.
-3. Sonuç bir skor matrisidir. Maç sonucu, üst/alt, karşılıklı gol, geri dönüş ve olası skorların hepsi aynı matristen okunur, bu yüzden birbiriyle çelişmez.
+1. The bookmaker margin is removed from the 1X2 and over/under 2.5 odds, which gives the expected goals for each team.
+2. A Poisson regression turns those expected goals and the half-time score into expected second-half goals.
+3. The result is a matrix of possible scores. Match result, over/under, both teams to score, comebacks and likely final scores are all read from that one matrix, so they never contradict each other.
 
-## Sonuçlar
+## Results
 
-Eğitim: 2005 - Haziran 2022 (125.955 maç). Model seçimi: 2022/23 (7.557 maç). Test: Temmuz 2023 - Eylül 2026 (22.961 maç).
+| Split | Period | Matches |
+|---|---|---|
+| Training | 2005 to June 2022 | 125,955 |
+| Validation (model selection) | 2022/23 season | 7,557 |
+| Test | July 2023 to September 2026 | 22,961 |
 
-| Pazar (devre arasında) | Model isabeti | Sadece devre skoruna bakan tablo | Hep en sık sonucu söylemek |
+Accuracy at half-time on the test matches:
+
+| Market | Model | Half-time score only | Always the most frequent outcome |
 |---|---|---|---|
-| Maç sonucu (1/X/2) | %61,4 | %58,8 | %43,3 |
-| 2.5 üst/alt* | %71,1 | %70,1 | %54,6 |
-| Karşılıklı gol* | %64,2 | %61,2 | %57,5 |
-| 2. yarının sonucu | %43,6 | %38,2 | %37,1 |
-| 2. yarıda gol olur mu | %78,9 | %78,9 | %78,9 |
+| Match result (1/X/2) | **61.4%** | 58.8% | 43.3% |
+| Over/under 2.5 goals* | **71.1%** | 70.1% | 54.6% |
+| Both teams to score* | **64.2%** | 61.2% | 57.5% |
+| Second-half result | **43.6%** | 38.2% | 37.1% |
+| Goal in the second half | 78.9% | 78.9% | 78.9% |
 
-\* Devrede sonucu zaten belli olmuş maçlar çıkarıldı.
+\* Excludes matches where the outcome was already decided at half-time.
 
-- "İlk yarıda gol varsa üst" kuralı aynı maçlarda %67,2 tutturuyor, model %71,1.
-- En olası skor %22,8 tutuyor; "skor hiç değişmez" demek %21,1.
-- LightGBM de denendi, doğrulama sezonunda bu sade modeli geçemedi.
-- Tüm pazarlar: `reports/test_pazarlar.csv`, ligler: `reports/lig_karnesi.csv`.
+- The simple rule "a first-half goal means over 2.5" is right 67.2% of the time on the same matches, against 71.1% for the model.
+- The most likely final score is exactly right 22.8% of the time. Predicting no further goals is right 21.1% of the time.
+- LightGBM was also tested and did not beat this simpler model on the validation season.
+- Full results are in [`reports/test_markets.csv`](reports/test_markets.csv), with a breakdown by league in [`reports/league_report.csv`](reports/league_report.csv).
 
-![Kalibrasyon](reports/kalibrasyon.png)
+![Calibration](reports/calibration.png)
 
-## Sınırlar
+## Limitations
 
-- Bilginin çoğu maç öncesi oranlardan geliyor. Devre skorunun gol *hızına* etkisi küçük.
-- Veride canlı oran yok. Modelin bahis şirketini yenip yenmediği **ölçülmedi**.
-- Veride gol dakikası yok. 45 dışındaki dakikalar, gollerin yarı içinde eşit dağıldığını varsayar ve test edilmedi. Uzatma dakikaları ve kırmızı kart hesaba katılmaz.
+- Most of the information comes from the pre-match odds. The half-time score has only a small effect on the scoring *rate*.
+- The dataset has no in-play odds, so whether the model can beat a bookmaker **has not been measured**.
+- The dataset has no goal times. Predictions away from half-time assume a constant scoring rate within each half and have not been tested.
+- Stoppage time and red cards are not modelled.
 
-## Kullanım
-
-Veriyi [xgabora/Club-Football-Match-Data](https://github.com/xgabora/Club-Football-Match-Data) reposundan (MIT) indirip `data/raw/Matches.csv` olarak koy. Sadece tahmin için veri gerekmez, eğitilmiş model `models/` içinde.
+## Getting started
 
 ```
+git clone https://github.com/jatuns/half-time.git
+cd half-time
 pip install -r requirements.txt
-python predict.py --oran 1.60 4.00 5.50 --ustalt 1.80 2.00 --skor 0-1 --dakika 45
-python train.py        # yeniden eğit ve test et
-python charts.py       # grafikler
-python test_model.py   # kontroller
+python predict.py --odds 1.60 4.00 5.50 --over-under 1.80 2.00 --score 0-1 --minute 45
+```
+
+The trained model is included, so predictions need no further data.
+
+To retrain, download `Matches.csv` from [xgabora/Club-Football-Match-Data](https://github.com/xgabora/Club-Football-Match-Data) (MIT) into `data/raw/`, then run:
+
+```
+python train.py    # train and evaluate
+python charts.py   # redraw the charts
+```
+
+The included model was refitted on all the data after testing. The results above come from the version trained only on matches up to June 2022.
+
+## Live matches
+
+`live.py` fetches matches in play from [API-Football](https://www.api-football.com), predicts their outcome and logs each prediction before the match ends.
+
+1. Get a free API key, copy `.env.example` to `.env` and add the key. Git ignores `.env`.
+2. Run the commands you need:
+
+| Command | Purpose |
+|---|---|
+| `python live.py --demo` | Try it without a key, on invented matches |
+| `python live.py --check` | Verify the key, league ids and odds markets |
+| `python live.py` | Predict the matches in play |
+| `python live.py --watch 10` | Repeat every 10 minutes |
+| `python live.py --settle` | Fetch final scores and grade the predictions |
+
+One request returns every live match. Pre-match odds take one more request per match and are then cached. The free plan allows 100 requests per day and 10 per minute; `live.py` pauses at the per-minute limit and stops before the daily quota runs out.
+
+Predictions, goal times and cards are stored in `data/live/`, which Git ignores.
+
+League ids, fixtures and odds have been verified against the real API. The script has not yet been run on a match in play.
+
+## Tests
+
+```
+python test_model.py
 python test_live.py
 ```
-
-## Canlı maçlar
-
-`live.py`, oynanan maçları [API-Football](https://www.api-football.com)'dan alır, tahmin üretir ve maç bitmeden kaydeder. Anahtarsız denemek için `python live.py --demo` (uydurma maçlar).
-
-1. Ücretsiz anahtar al, `.env.example` dosyasını `.env` adıyla kopyalayıp anahtarı içine yaz. `.env` Git'e girmez.
-2. `python live.py --kontrol` ile anahtarı, lig numaralarını ve oran pazarlarını doğrula.
-3. `python live.py` tek tur, `python live.py --izle 10` 10 dakikada bir.
-4. Maçlar bitince `python live.py --sonuc` tahminleri gerçek sonuçla puanlar.
-
-Tüm canlı maçlar 1 istekle gelir; her maçın oranı bir kez, ayrı istekle çekilip saklanır. Ücretsiz plan günde 100 istek verir. Tahminler, gol dakikaları ve kartlar `data/live/` içinde birikir ve Git'e girmez.
-
-Lig numaraları, fikstür ve oranlar gerçek API ile doğrulandı. Oynanan bir maç üzerinde henüz denenmedi.
-
-Ücretsiz planda dakikada 10 istek sınırı var; `live.py` sınıra gelince 60 saniye bekler.
-
-## Model hakkında not
-
-Depodaki model, test bittikten sonra tüm veriyle yeniden eğitilmiştir. Yukarıdaki sonuçlar yalnızca Haziran 2022'ye kadarki veriyle eğitilen sürüme aittir.

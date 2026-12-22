@@ -1,10 +1,10 @@
-"""Canlı maçları API-Football'dan alır, tahmin üretir ve kaydeder.
+"""Fetch live matches from API-Football, predict their outcome and log the predictions.
 
-python live.py --kontrol       anahtarı, lig numaralarını ve oran pazarlarını doğrula (3 istek)
-python live.py --demo          anahtarsız deneme (samples/ içindeki uydurma maçlar)
-python live.py                 şu an oynanan maçlar (1 istek + oranı bilinmeyen maç başına 1 istek)
-python live.py --izle 10       10 dakikada bir tekrarla
-python live.py --sonuc         biten maçların sonucunu al, tahminleri puanla
+python live.py --check         verify the key, league ids and odds markets (3 requests)
+python live.py --demo          try it without a key (invented matches from samples/)
+python live.py                 matches in play (1 request + 1 per match without cached odds)
+python live.py --watch 10      repeat every 10 minutes
+python live.py --settle        fetch final scores and grade the predictions
 """
 import argparse, json, math, os, sys, time, urllib.error, urllib.parse, urllib.request
 from datetime import datetime, timezone
@@ -15,10 +15,10 @@ from model import GoalModel, markets, odds_to_lambdas
 ROOT = Path(__file__).parent
 DATA = ROOT / "data" / "live"
 BASE = "https://v3.football.api-sports.io"
-# API-Football lig kimlikleri; modelin eğitildiği büyük ligler
-LEAGUES = {39: "İngiltere", 140: "İspanya", 135: "İtalya", 78: "Almanya", 61: "Fransa", 203: "Türkiye",
-           88: "Hollanda", 94: "Portekiz", 144: "Belçika", 40: "İngiltere 2", 197: "Yunanistan", 179: "İskoçya"}
-MS, AU = "Match Winner", "Goals Over/Under"  # API'deki pazar adları
+# API-Football ids of major leagues covered by the training data
+LEAGUES = {39: "England", 140: "Spain", 135: "Italy", 78: "Germany", 61: "France", 203: "Turkey",
+           88: "Netherlands", 94: "Portugal", 144: "Belgium", 40: "England 2", 197: "Greece", 179: "Scotland"}
+MS, AU = "Match Winner", "Goals Over/Under"  # market names used by the API
 DONE = {"FT", "AET", "PEN"}
 
 
@@ -34,7 +34,7 @@ def api_key():
             if line.strip().startswith("API_FOOTBALL_KEY="):
                 key = line.split("=", 1)[1].strip().strip("\"'")
     if not key:
-        raise ApiError("API anahtarı yok. .env.example dosyasını .env adıyla kopyalayıp anahtarını içine yaz (ya da --demo dene).")
+        raise ApiError("No API key found. Copy .env.example to .env and add your key, or try --demo.")
     return key
 
 
@@ -44,11 +44,11 @@ class Api:
 
     def get(self, path, **params):
         if self.left is not None and self.left <= self.reserve:
-            raise ApiError(f"günlük istek hakkı bitmek üzere ({self.left} kaldı), durdum")
-        if self.left is None and self.used >= 90:  # API kalan hakkı bildirmiyorsa kendimiz sayalım
-            raise ApiError("bu çalıştırmada 90 istek yapıldı, istek hakkı bilinmediği için durdum")
-        if self.minute is not None and self.minute <= 1:  # dakikalık sınırı aşan hesap engellenebiliyor
-            print("dakikalık istek sınırına gelindi, 60 sn bekleniyor")
+            raise ApiError(f"daily request quota almost used up ({self.left} left), stopping")
+        if self.left is None and self.used >= 90:  # count requests ourselves if the API does not report the quota
+            raise ApiError("90 requests made in this run and the remaining quota is unknown, stopping")
+        if self.minute is not None and self.minute <= 1:  # exceeding the per-minute limit can get an account blocked
+            print("per-minute request limit reached, waiting 60 s")
             time.sleep(60)
         self.used += 1
         req = urllib.request.Request(f"{BASE}/{path}?{urllib.parse.urlencode(params)}", headers={"x-apisports-key": self.key})
@@ -60,11 +60,11 @@ class Api:
                 self.minute = int(per_min) if per_min and per_min.isdigit() else None
                 body = json.load(r)
         except urllib.error.HTTPError as e:
-            raise ApiError(f"API {e.code} döndürdü ({path})") from None
+            raise ApiError(f"API returned {e.code} ({path})") from None
         except (urllib.error.URLError, TimeoutError, ValueError) as e:
-            raise ApiError(f"API'ye ulaşılamadı: {getattr(e, 'reason', e)}") from None
-        if body.get("errors"):  # API hataları 200 koduyla da gelebiliyor
-            raise ApiError(f"API hatası: {body['errors']}")
+            raise ApiError(f"could not reach the API: {getattr(e, 'reason', e)}") from None
+        if body.get("errors"):  # the API can report errors with status 200
+            raise ApiError(f"API error: {body['errors']}")
         return body["response"]
 
 
@@ -77,7 +77,8 @@ class DemoApi:
 
 
 def parse_odds(response):
-    """Bet365 varsa o, yoksa her iki pazarı da veren ilk şirket. -> [1, X, 2, üst, alt] ya da None"""
+    """Bet365 if listed, otherwise the first bookmaker offering both markets.
+    Returns [1, X, 2, over, under] or None."""
     books = [b for r in response for b in r.get("bookmakers", [])]
     for b in sorted(books, key=lambda b: b.get("name") != "Bet365"):
         v = {(bet.get("name"), x["value"]): float(x["odd"]) for bet in b.get("bets", []) if bet.get("name") in (MS, AU) for x in bet["values"]}
@@ -88,7 +89,7 @@ def parse_odds(response):
 
 
 def match_minute(status):
-    """Modelin anladığı dakika; tahmin yapılamayan durumlarda None."""
+    """Minute as the model expects it, or None when no prediction is possible."""
     s, e = status.get("short"), status.get("elapsed")
     if s == "HT":
         return 45
@@ -121,7 +122,7 @@ def read(name):
 
 
 def tick(api, model, all_leagues=False, max_odds=8, save=True):
-    """Bir tur: canlı maçlar -> oranlar (bir kez çekilip saklanır) -> tahmin."""
+    """One pass: live matches -> odds (fetched once, then cached) -> predictions."""
     now = datetime.now(timezone.utc).isoformat(timespec="seconds")
     cache, out, asked, waiting = load_odds() if save else {}, [], 0, 0
     try:
@@ -142,109 +143,109 @@ def tick(api, model, all_leagues=False, max_odds=8, save=True):
             if not p:
                 continue
             ev = m.get("events") or []
-            out.append({"zaman": now, "mac_id": fx["id"], "tarih": fx["date"][:10], "lig": lg["name"],
-                        "ev": m["teams"]["home"]["name"], "dep": m["teams"]["away"]["name"], "durum": fx["status"]["short"],
-                        "dakika": minute, "skor": [hh, ha], "oran": cache[fid], "tahmin": p,
-                        "kirmizi": sum((e.get("detail") or "").lower() in ("red card", "second yellow card") for e in ev),
-                        "olaylar": [{"dk": e["time"]["elapsed"], "uz": e["time"].get("extra"), "takim": e["team"]["name"],
-                                     "tur": e["type"], "detay": e.get("detail")} for e in ev if e["type"] in ("Goal", "Card")]})
-    finally:  # yarıda kesilse de harcanan istekler boşa gitmesin
+            out.append({"time": now, "match_id": fx["id"], "date": fx["date"][:10], "league": lg["name"],
+                        "home": m["teams"]["home"]["name"], "away": m["teams"]["away"]["name"], "status": fx["status"]["short"],
+                        "minute": minute, "score": [hh, ha], "odds": cache[fid], "prediction": p,
+                        "red_cards": sum((e.get("detail") or "").lower() in ("red card", "second yellow card") for e in ev),
+                        "events": [{"minute": e["time"]["elapsed"], "extra": e["time"].get("extra"), "team": e["team"]["name"],
+                                     "type": e["type"], "detail": e.get("detail")} for e in ev if e["type"] in ("Goal", "Card")]})
+    finally:  # keep what was already fetched, even if interrupted
         if save:
             DATA.mkdir(parents=True, exist_ok=True)
             (DATA / "odds.json").write_text(json.dumps(cache), encoding="utf-8")
-            append("tahminler.jsonl", out)
+            append("predictions.jsonl", out)
     return out, waiting
 
 
 def show(rows, waiting, left):
     if not rows:
-        print("Şu an tahmin yapılabilecek canlı maç yok (seçili liglerde maç ya da oran bulunamadı).")
+        print("No live match to predict right now (no match in the selected leagues, or no odds available).")
     for r in rows:
-        p = r["tahmin"]
-        print(f"\n{r['dakika']:>2}'  {r['ev']} {r['skor'][0]}-{r['skor'][1]} {r['dep']}  ({r['lig']})")
-        print(f"     1 %{100*p['1']:.0f}  X %{100*p['X']:.0f}  2 %{100*p['2']:.0f}  |  2.5 üst %{100*p['ust_2.5']:.0f}  |  KG var %{100*p['kg_var']:.0f}  |  gol daha olur %{100*p['gol_olur']:.0f}")
-        if r["kirmizi"]:
-            print("     ! Kırmızı kart var; model bunu hesaba katmıyor.")
-    if waiting: print(f"\n{waiting} maçın oranı bu tur çekilmedi (--max-oran sınırı).")
-    if left is not None: print(f"\nKalan günlük istek: {left}")
+        p = r["prediction"]
+        print(f"\n{r['minute']:>2}'  {r['home']} {r['score'][0]}-{r['score'][1]} {r['away']}  ({r['league']})")
+        print(f"     1 {100*p['1']:.0f}%  X {100*p['X']:.0f}%  2 {100*p['2']:.0f}%  |  over 2.5 {100*p['over_2.5']:.0f}%  |  both score {100*p['btts']:.0f}%  |  another goal {100*p['another_goal']:.0f}%")
+        if r["red_cards"]:
+            print("     ! Red card shown; the model does not account for it.")
+    if waiting: print(f"\nOdds not fetched for {waiting} matches this pass (--max-odds limit).")
+    if left is not None: print(f"\nRequests left today: {left}")
 
 
 def truth(h, a, hh, ha):
-    return {"1": h > a, "X": h == a, "2": h < a, "ust_2.5": h + a > 2.5, "kg_var": h > 0 and a > 0, "gol_olur": h + a > hh + ha}
+    return {"1": h > a, "X": h == a, "2": h < a, "over_2.5": h + a > 2.5, "btts": h > 0 and a > 0, "another_goal": h + a > hh + ha}
 
 
 def settle(api):
-    """Biten maçların 90 dakika sonucunu tarih başına 1 istekle alır."""
-    known = {r["mac_id"] for r in read("sonuclar.jsonl")}
+    """Fetch the 90-minute score of finished matches, one request per date."""
+    known = {r["match_id"] for r in read("results.jsonl")}
     todo = {}
-    for r in read("tahminler.jsonl"):
-        if r["mac_id"] not in known:
-            todo.setdefault(r["tarih"], set()).add(r["mac_id"])
+    for r in read("predictions.jsonl"):
+        if r["match_id"] not in known:
+            todo.setdefault(r["date"], set()).add(r["match_id"])
     for day, ids in sorted(todo.items()):
         try:
             res = api.get("fixtures", date=day)
         except ApiError as e:
             print(f"{day}: {e}")
             continue
-        append("sonuclar.jsonl", [{"mac_id": m["fixture"]["id"], "skor": [m["score"]["fulltime"]["home"], m["score"]["fulltime"]["away"]]}
+        append("results.jsonl", [{"match_id": m["fixture"]["id"], "score": [m["score"]["fulltime"]["home"], m["score"]["fulltime"]["away"]]}
                                   for m in res if m["fixture"]["id"] in ids and m["fixture"]["status"]["short"] in DONE
                                   and m["score"]["fulltime"]["home"] is not None])
     report()
 
 
 def report():
-    final = {r["mac_id"]: r["skor"] for r in read("sonuclar.jsonl")}
-    rows = [r for r in read("tahminler.jsonl") if r["mac_id"] in final]
+    final = {r["match_id"]: r["score"] for r in read("results.jsonl")}
+    rows = [r for r in read("predictions.jsonl") if r["match_id"] in final]
     if not rows:
-        return print("Henüz puanlanacak biten maç yok.")
-    print(f"{len({r['mac_id'] for r in rows})} maç, {len(rows)} tahmin (aynı maçın tahminleri birbirinden bağımsız değildir)")
-    ys = [(r["tahmin"], truth(*final[r["mac_id"]], *r["skor"])) for r in rows]
+        return print("No finished matches to grade yet.")
+    print(f"{len({r['match_id'] for r in rows})} matches, {len(rows)} predictions (predictions from the same match are not independent)")
+    ys = [(r["prediction"], truth(*final[r["match_id"]], *r["score"])) for r in rows]
     ll = lambda q: -math.log(max(q, 1e-9))
-    print(f"{'pazar':<12}{'isabet':>8}{'log kaybı':>11}")
+    print(f"{'market':<14}{'accuracy':>10}{'log loss':>11}")
     top = [max("1X2", key=p.get) for p, _ in ys]
-    print(f"{'maç sonucu':<12}{np.mean([y[t] for t, (_, y) in zip(top, ys)]):>8.3f}{np.mean([ll(sum(p[k] for k in '1X2' if y[k])) for p, y in ys]):>11.3f}")
-    for k in ("ust_2.5", "kg_var", "gol_olur"):
-        print(f"{k:<12}{np.mean([(p[k] > .5) == y[k] for p, y in ys]):>8.3f}{np.mean([ll(p[k] if y[k] else 1 - p[k]) for p, y in ys]):>11.3f}")
+    print(f"{'match result':<14}{np.mean([y[t] for t, (_, y) in zip(top, ys)]):>10.3f}{np.mean([ll(sum(p[k] for k in '1X2' if y[k])) for p, y in ys]):>11.3f}")
+    for k in ("over_2.5", "btts", "another_goal"):
+        print(f"{k:<14}{np.mean([(p[k] > .5) == y[k] for p, y in ys]):>10.3f}{np.mean([ll(p[k] if y[k] else 1 - p[k]) for p, y in ys]):>11.3f}")
 
 
 def check(api):
-    """Doküman yerine API'nin kendisine sor: lig numaraları, pazar adları, canlı yanıt."""
+    """Check league ids, market names and the live response against the API itself."""
     got = {x["league"]["id"]: f"{x['league']['name']} ({x['country']['name']})" for x in api.get("leagues")}
-    print("Ligler (soldaki ad ile sağdaki uyuşmalı):")
-    for i, n in LEAGUES.items(): print(f"  {i:>4} {n:<14} -> {got.get(i, 'YOK')}")
+    print("Leagues (the names on both sides should match):")
+    for i, n in LEAGUES.items(): print(f"  {i:>4} {n:<14} -> {got.get(i, 'MISSING')}")
     names = {b["name"] for b in api.get("odds/bets")}
-    for n in (MS, AU): print(f"Pazar {n!r}: {'var' if n in names else 'YOK'}")
+    for n in (MS, AU): print(f"Market {n!r}: {'found' if n in names else 'MISSING'}")
     live = api.get("fixtures", live="all")
-    print(f"Canlı maç: {len(live)}, olay bilgisi gelen: {sum(bool(m.get('events')) for m in live)}")
-    print(f"Kalan günlük istek: {api.left if api.left is not None else 'API bildirmedi'}")
+    print(f"Live matches: {len(live)}, with events: {sum(bool(m.get('events')) for m in live)}")
+    print(f"Requests left today: {api.left if api.left is not None else 'not reported by the API'}")
 
 
 def main():
     for s in (sys.stdout, sys.stderr): s.reconfigure(encoding="utf-8", errors="replace")
     a = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    a.add_argument("--demo", action="store_true"); a.add_argument("--sonuc", action="store_true"); a.add_argument("--kontrol", action="store_true")
-    a.add_argument("--izle", type=int, metavar="DK", help="kaç dakikada bir tekrarlansın")
-    a.add_argument("--tum-ligler", action="store_true"); a.add_argument("--max-oran", type=int, default=8, help="tur başına en çok kaç oran isteği")
+    a.add_argument("--demo", action="store_true"); a.add_argument("--settle", action="store_true"); a.add_argument("--check", action="store_true")
+    a.add_argument("--watch", type=int, metavar="MIN", help="repeat every MIN minutes")
+    a.add_argument("--all-leagues", action="store_true"); a.add_argument("--max-odds", type=int, default=8, help="maximum odds requests per pass")
     v = a.parse_args()
-    if v.izle is not None and v.izle < 1: a.error("--izle en az 1 olmalı")
+    if v.watch is not None and v.watch < 1: a.error("--watch must be at least 1")
     try:
         api = DemoApi() if v.demo else Api(api_key())
-        if v.kontrol and not v.demo: return check(api)
-        if v.sonuc and not v.demo: return settle(api)
+        if v.check and not v.demo: return check(api)
+        if v.settle and not v.demo: return settle(api)
         model = GoalModel.load(ROOT / "models" / "goal_model.json")
-        if v.demo: print("DEMO: maçlar ve oranlar uydurma.")
+        if v.demo: print("DEMO: the matches and odds are invented.")
         while True:
             try:
-                show(*tick(api, model, v.tum_ligler, v.max_oran, save=not v.demo), api.left)
+                show(*tick(api, model, v.all_leagues, v.max_odds, save=not v.demo), api.left)
             except ApiError as e:
-                if not v.izle or "istek hakkı" in str(e): raise
-                print(f"{e}; sonraki turda tekrar denenecek")
-            if not v.izle or v.demo: break
-            time.sleep(v.izle * 60)
+                if not v.watch or "quota" in str(e): raise
+                print(f"{e}; retrying on the next pass")
+            if not v.watch or v.demo: break
+            time.sleep(v.watch * 60)
     except ApiError as e:
         sys.exit(str(e))
     except KeyboardInterrupt:
-        print("durduruldu")
+        print("stopped")
 
 
 if __name__ == "__main__":

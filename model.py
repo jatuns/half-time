@@ -1,10 +1,10 @@
-"""İkinci yarı gol dağılımı: maç öncesi oranlar + ilk yarı skoru -> tüm gol pazarları."""
+"""Second-half goal distribution: pre-match odds + current score -> all goal markets."""
 import json
 import numpy as np
 from scipy.interpolate import LinearNDInterpolator
 from scipy.special import gammaln
 
-K = 11  # her takım için 0..10 gol
+K = 11  # 0..10 goals per team
 LINES = (0.5, 1.5, 2.5, 3.5, 4.5)
 I, J = np.meshgrid(np.arange(K), np.arange(K), indexing="ij")
 
@@ -17,7 +17,7 @@ def pmf(lam):
 
 
 def score_matrix(lh, la, rho=0.0):
-    """P(ev i gol, deplasman j gol); rho = Dixon-Coles düşük skor düzeltmesi."""
+    """P(home scores i, away scores j); rho is the Dixon-Coles low-score correction."""
     lh, la = np.atleast_1d(lh).astype(float), np.atleast_1d(la).astype(float)
     m = pmf(lh)[:, :, None] * pmf(la)[:, None, :]
     if rho:
@@ -33,7 +33,7 @@ _inv = None
 
 
 def odds_to_lambdas(oh, od, oa, over, under):
-    """Marjı temizlenmiş 1X2 ve 2.5 üst/alt oranlarından takımların gol beklentisi."""
+    """Expected goals per team, implied by margin-free 1X2 and over/under 2.5 odds."""
     global _inv
     if _inv is None:
         g = np.linspace(np.log(0.08), np.log(6), 90)
@@ -48,7 +48,7 @@ def odds_to_lambdas(oh, od, oa, over, under):
 
 
 def features(own, opp, ht_own, ht_opp):
-    """Bir takımın ikinci yarı golleri için özellikler (o takımın gözünden)."""
+    """Features for one team's second-half goals, from that team's perspective."""
     d = np.clip(np.asarray(ht_own) - np.asarray(ht_opp), -3, 3)
     t = np.clip(np.asarray(ht_own) + np.asarray(ht_opp), 0, 5)
     lo, lp = np.log(own), np.log(opp)
@@ -57,16 +57,16 @@ def features(own, opp, ht_own, ht_opp):
 
 
 def markets(m, hh, ha):
-    """m: kalan gollerin matrisi (N,K,K); hh/ha: şu anki skor. Pazar -> olasılık."""
+    """m: remaining-goals matrix (N,K,K); hh/ha: current score. Returns market -> probability."""
     hh, ha = np.atleast_1d(hh), np.atleast_1d(ha)
     fh, fa = hh[:, None, None] + I, ha[:, None, None] + J
     p = lambda mask: (m * mask).sum((1, 2))
     out = {"1": p(fh > fa), "X": p(fh == fa), "2": p(fh < fa)}
     for l in LINES:
-        out[f"ust_{l}"] = p(fh + fa > l)
-    out["kg_var"] = p((fh > 0) & (fa > 0))
-    out["gol_olur"] = p(I + J > 0)
-    out["kalan_1"], out["kalan_X"], out["kalan_2"] = p(I > J), p(I == J), p(I < J)
+        out[f"over_{l}"] = p(fh + fa > l)
+    out["btts"] = p((fh > 0) & (fa > 0))
+    out["another_goal"] = p(I + J > 0)
+    out["rest_1"], out["rest_X"], out["rest_2"] = p(I > J), p(I == J), p(I < J)
     return out
 
 
@@ -84,7 +84,7 @@ class GoalModel:
         return np.exp(c["b0"] + x @ np.array(c["b"]))
 
     def second_half(self, lh, la, hh, ha):
-        """Maç geneli gol beklentisi + devre skoru -> ikinci yarı gol beklentisi."""
+        """Full-match expected goals + half-time score -> second-half expected goals."""
         return (self._glm("home2", features(lh, la, hh, ha)),
                 self._glm("away2", features(la, lh, ha, hh)))
 
@@ -96,14 +96,14 @@ class GoalModel:
         return score_matrix(*self.second_half(lh, la, hh, ha), self.p["rho"])
 
     def live(self, lh, la, minute, hh, ha):
-        """Tek maç, herhangi bir dakika. Yarı içinde sabit gol hızı VARSAYAR (yaklaşık).
-        2. yarıda devre skoru yerine anlık skor kullanılır."""
+        """One match at any minute. ASSUMES a constant scoring rate within each half (approximate).
+        In the second half, the current score is used in place of the half-time score."""
         lh, la = np.atleast_1d(lh), np.atleast_1d(la)
         if minute >= 45:
             f = max(90 - minute, 0) / 45
             a, b = self.second_half(lh, la, np.array([hh]), np.array([ha]))
             return score_matrix(np.maximum(a * f, 1e-9), np.maximum(b * f, 1e-9), self.p["rho"] * f)
-        # 1. yarı: olası her devre skoru üzerinden topla
+        # first half: sum over every possible half-time score
         a, b = self.first_half(lh, la)
         f = (45 - minute) / 45
         first = score_matrix(a * f, b * f)[0]
